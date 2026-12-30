@@ -7,16 +7,22 @@ export type ChatRequest = {
   fetchApiToken: (idToken: string) => Promise<string | null>;
 };
 
-export async function fetchWithTimeout(
+export async function fetchJsonWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},
   timeoutMs = 180_000,
-): Promise<Response> {
+) {
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(input, { ...init, signal: controller.signal });
-    return res;
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(
+        `Failed to generate text: ${response.status} ${response.statusText}`,
+      );
+    }
+    // Keep the timeout active until the entire response body has been read.
+    return await response.json();
   } finally {
     clearTimeout(id);
   }
@@ -57,7 +63,7 @@ export async function requestChat({
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetchWithTimeout(
+  const data = await fetchJsonWithTimeout(
     "https://api.llm7.io/v1/chat/completions",
     {
       method: "POST",
@@ -75,13 +81,6 @@ export async function requestChat({
     180_000, // 180 seconds
   );
 
-  if (!response.ok) {
-    throw new Error(
-      `Failed to generate text: ${response.status} ${response.statusText}`,
-    );
-  }
-
-  const data = await response.json();
   let generatedText: string = data.choices[0]?.message?.content ?? "";
 
   if (generatedText.startsWith('{"choices":[')) {

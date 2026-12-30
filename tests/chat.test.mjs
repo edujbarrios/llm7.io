@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadTypeScript } from "./support/load-typescript.mjs";
-const { requestChat, fetchWithTimeout } = loadTypeScript("lib/chat/request.ts");
+const { requestChat, fetchJsonWithTimeout } = loadTypeScript("lib/chat/request.ts");
 const auth = loadTypeScript("lib/chat/auth.ts");
 const { CHAT_MODELS, transformApiModel } = loadTypeScript("lib/chat/models.ts");
 const options = {
@@ -123,10 +123,33 @@ test("chat retains nested-response parsing, empty choices, HTTP errors, and time
         reject(new DOMException("aborted", "AbortError")),
       ),
     );
-  await assert.rejects(fetchWithTimeout("https://fixture.test", {}, 1), {
+  await assert.rejects(fetchJsonWithTimeout("https://fixture.test", {}, 1), {
     name: "AbortError",
   });
 });
+test("chat timeout remains active after the response headers arrive", async (t) => {
+  let bodyStarted = false;
+  t.mock.method(globalThis, "fetch", async (_url, { signal }) => ({
+    ok: true,
+    json: () => {
+      bodyStarted = true;
+      return new Promise((resolve, reject) => {
+        // Resolve eventually so the test fails, rather than hanging, if the
+        // timeout was incorrectly cleared when the headers arrived.
+        const fallback = setTimeout(() => resolve({ choices: [] }), 100);
+        signal.addEventListener("abort", () => {
+          clearTimeout(fallback);
+          reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+      });
+    },
+  }));
+  await assert.rejects(fetchJsonWithTimeout("https://fixture.test", {}, 5), {
+    name: "AbortError",
+  });
+  assert.equal(bodyStarted, true);
+});
+
 test("token issuance selects first existing token and falls back to creation", async (t) => {
   const saved = [],
     calls = [];
